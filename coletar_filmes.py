@@ -1,4 +1,3 @@
-
 import os
 import re
 import time
@@ -22,7 +21,10 @@ if not TOKEN:
 
 ANO_INICIAL = int(input('Digite o ano inicial: '))
 ANO_FINAL = int(input('Digite o ano final: '))
-FILMES_INICIAIS_POR_ANO = int(input('Digite o número de filmes desse ano: '))
+FILMES_INICIAIS_POR_ANO = int(input('Digite a quantidade total desejada de filmes por ano: '))
+
+if ANO_INICIAL > ANO_FINAL or FILMES_INICIAIS_POR_ANO < 0:
+    raise ValueError('Intervalo de anos ou quantidade inválida.')
 MAX_PAGINAS_POR_GENERO = 20
 INTERVALO_REQUISICOES = 0.01
 SALVAR_A_CADA = 25
@@ -58,6 +60,9 @@ COLUNAS = [
     "sinopse",
     "poster_url",
 ]
+
+colunas_saida = []
+novos_pendentes = []
 
 sessao = requests.Session()
 sessao.headers.update({
@@ -137,16 +142,6 @@ def registro_completo(dados):
     return True
 
 
-def linhas_completas(df):
-    verificacao = df[COLUNAS].notna().all(axis=1)
-
-    for coluna in COLUNAS:
-        if df[coluna].dtype == "object" or pd.api.types.is_string_dtype(df[coluna]):
-            verificacao &= df[coluna].astype("string").str.strip().ne("")
-
-    return verificacao
-
-
 def carregar_generos():
     resposta = consultar_api(
         "genre/movie/list",
@@ -169,83 +164,70 @@ def carregar_generos():
 
 
 def carregar_base():
+    global colunas_saida
+
     PASTA_DADOS.mkdir(parents=True, exist_ok=True)
+    novos_pendentes.clear()
 
-    caminho = next(
-        (
-            arquivo
-            for arquivo in ARQUIVOS_EXISTENTES
-            if arquivo.exists()
-        ),
-        None,
-    )
-
-    if caminho is None:
+    if not ARQUIVO_SAIDA.exists() or ARQUIVO_SAIDA.stat().st_size == 0:
+        colunas_saida = COLUNAS.copy()
         df = pd.DataFrame(columns=COLUNAS)
+        df.to_csv(ARQUIVO_SAIDA, index=False, encoding="utf-8-sig")
         print("Nenhuma base anterior encontrada. Iniciando coleta.")
         return df
 
-    df = pd.read_csv(
-        caminho,
-        dtype={"id_tmdb": "string"},
-    )
+    df = pd.read_csv(ARQUIVO_SAIDA, dtype={"id_tmdb": "string"})
+    colunas_saida = df.columns.tolist()
 
-    for coluna in COLUNAS:
-        if coluna not in df.columns:
-            df[coluna] = pd.NA
+    if not {"id_tmdb", "ano"}.issubset(colunas_saida):
+        raise ValueError("O CSV existente precisa conter id_tmdb e ano.")
+
+    ausentes = [coluna for coluna in COLUNAS if coluna not in df.columns]
+
+    for coluna in ausentes:
+        df[coluna] = pd.NA
+
+    if ausentes:
+        print(f"Colunas ausentes no CSV (não serão adicionadas): {ausentes}")
 
     df["id_tmdb"] = df["id_tmdb"].astype("string").str.strip()
     df["ano"] = pd.to_numeric(df["ano"], errors="coerce")
 
-    df = df.dropna(subset=["id_tmdb"])
-    df = df[df["id_tmdb"] != ""]
-    df = df.drop_duplicates(subset="id_tmdb", keep="first")
-    df = df[COLUNAS].reset_index(drop=True)
-
-    completos = linhas_completas(df)
-    removidos = int((~completos).sum())
-    df = df[completos].reset_index(drop=True)
-
-    if removidos:
-        print(
-            f"Registros antigos incompletos removidos: {removidos}. "
-            "Eles poderão ser coletados novamente se houver dados completos."
-        )
-
-    print(f"Base anterior carregada: {caminho}")
-    print(f"Filmes existentes: {len(df)}")
+    print(f"Base anterior carregada: {ARQUIVO_SAIDA}")
+    print(f"Registros existentes preservados: {len(df)}")
+    print(f"Filmes únicos existentes: {df['id_tmdb'].replace('', pd.NA).nunique()}")
 
     return df
 
 
-def salvar_base(df):
-    df = df.drop_duplicates(
-        subset="id_tmdb",
-        keep="first",
-    ).copy()
+def salvar_base(df=None):
+    if not novos_pendentes:
+        return
 
-    df = df[linhas_completas(df)].copy()
+    novos = pd.DataFrame(novos_pendentes).reindex(columns=colunas_saida)
+    conteudo = novos.to_csv(index=False, header=False, lineterminator="\n").encode("utf-8")
 
-    df["ano"] = pd.to_numeric(df["ano"], errors="coerce")
-    df["popularidade"] = pd.to_numeric(
-        df["popularidade"],
-        errors="coerce",
-    )
+    with ARQUIVO_SAIDA.open("r+b") as arquivo:
+        arquivo.seek(0, os.SEEK_END)
+        tamanho_original = arquivo.tell()
 
-    df = df[COLUNAS].sort_values(
-        ["ano", "popularidade"],
-        ascending=[True, False],
-        na_position="last",
-    )
+        if tamanho_original:
+            arquivo.seek(-1, os.SEEK_END)
+            if arquivo.read(1) not in (b"\n", b"\r"):
+                conteudo = b"\n" + conteudo
 
-    if df[COLUNAS].isna().any().any():
-        raise ValueError("A base contém valores nulos e não será salva.")
+        arquivo.seek(0, os.SEEK_END)
 
-    df.to_csv(
-        ARQUIVO_SAIDA,
-        index=False,
-        encoding="utf-8-sig",
-    )
+        try:
+            arquivo.write(conteudo)
+            arquivo.flush()
+            os.fsync(arquivo.fileno())
+        except BaseException:
+            arquivo.seek(tamanho_original)
+            arquivo.truncate()
+            raise
+
+    novos_pendentes.clear()
 
 
 def obter_dados_filme(filme_id):
@@ -329,6 +311,7 @@ def registrar_filme(df, dados, ids_existentes):
     )
 
     ids_existentes.add(filme_id)
+    novos_pendentes.append(dados)
 
     return df, True
 
@@ -341,9 +324,9 @@ def coletar_filmes_populares(df):
     for ano in range(ANO_INICIAL, ANO_FINAL + 1):
         print(f"\nColeta inicial: {ano}")
 
-        filmes_do_ano = (
-            pd.to_numeric(df["ano"], errors="coerce") == ano
-        ).sum()
+        filmes_do_ano = df.loc[
+            df["ano"] == ano, "id_tmdb"
+        ].replace("", pd.NA).nunique()
 
         if filmes_do_ano >= FILMES_INICIAIS_POR_ANO:
             print(
@@ -586,6 +569,8 @@ def completar_generos_por_ano(df, generos, mapa_nome_id):
 
                 if foi_adicionado:
                     adicionados += 1
+                    if len(novos_pendentes) >= SALVAR_A_CADA:
+                        salvar_base(df)
                     print(f"  Adicionado: {nome_genero}")
 
             except (
@@ -706,4 +691,8 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except KeyboardInterrupt:
+        salvar_base()
+        print("\nColeta interrompida. Novos filmes coletados foram salvos.")
