@@ -70,10 +70,8 @@ COLUNAS_OBRIGATORIAS = {
     "generos",
     "nota",
     "popularidade",
-    "duracao_min",
     "paises_producao",
     "codigos_paises",
-    "idioma_original",
     "elenco_principal",
     "poster_url"}
 
