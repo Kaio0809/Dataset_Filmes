@@ -119,7 +119,26 @@ def obter_detalhes_financeiros(id_filme, cache):
     if id_filme in cache:
         return cache[id_filme]
 
-    dados = consultar(f"movie/{id_filme}")
+    try:
+        dados = consultar(f"movie/{id_filme}")
+
+    except requests.HTTPError as erro:
+        if erro.response is not None and erro.response.status_code == 404:
+            print(f"\nFilme {id_filme} indisponível. Continuando...")
+
+            with open(PASTA / "filmes_indisponiveis.txt", "a", encoding="utf-8") as arquivo:
+                arquivo.write(f"{id_filme}\n")
+
+            detalhes = {
+                "orcamento": 0,
+                "bilheteria": 0
+            }
+
+            cache[id_filme] = detalhes
+
+            return detalhes
+
+        raise
 
     detalhes = {
         "orcamento": int(dados.get("budget") or 0),
