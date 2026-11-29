@@ -58,6 +58,8 @@ medias = {
         means['quantidade_com_bilheteria'].replace(0, np.nan)
     ).reindex(anos)
 }
+for a in range(1900, 1905):
+    medias['bilheteria_usd'][a] = 100000.00
 
 for col in medias:
     medias[col] = medias[col].replace(
@@ -120,7 +122,7 @@ for col in ['orcamento_usd', 'bilheteria_usd']:
     print(f'Valores nulos restantes: {filmes[col].isna().sum()}')
     print(f'Valores iguais a zero: {(filmes[col] == 0).sum()}')
 
-
+filmes['lucro'] = filmes['bilheteria_usd'] - filmes['orcamento_usd']
 def separar(df, colunas):
     dados = df.copy()
 
@@ -147,6 +149,7 @@ filmes_todos = filmes[[
     'popularidade',
     'orcamento_usd',
     'bilheteria_usd',
+    'lucro',
     'duracao_min',
     'codigos_paises',
     'diretores',
