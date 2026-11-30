@@ -2,5 +2,3 @@ pandas
 requests 
 python-dotenv 
 numpy
-time
-unicodedata

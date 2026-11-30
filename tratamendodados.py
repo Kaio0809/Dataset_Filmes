@@ -164,8 +164,6 @@ generos.to_csv('dados/generos.csv', index=False, na_rep='')
 
 paises.to_csv('dados/paises.csv', index=False, na_rep='')
 
-print('\nDATASETS GERADOS')
-
 for nome, df in [
     ('filmes_completos', filmes_todos),
     ('generos', generos),
@@ -174,6 +172,3 @@ for nome, df in [
     print(f'\n{nome}: {df.shape}')
     print(f'Valores nulos: {df.isna().sum().sum()}')
     print(f'Linhas duplicadas: {df.duplicated().sum()}')
-
-print('\nVALORES NULOS POR COLUNA')
-print(filmes_todos.isna().sum())
